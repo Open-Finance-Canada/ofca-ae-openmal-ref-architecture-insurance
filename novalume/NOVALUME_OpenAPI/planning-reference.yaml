@@ -1,0 +1,271 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Planning Reference (plan register, goals, discovery)
+  version: 0.1.0
+  description: |
+    Novalume Financial's own record of plans, goals and planning milestones. The working plan lives
+    in Conquest; this register holds what Novalume Financial must own: which plans exist, who owns
+    them, their status, the confirmed snapshot (evidence of advice), insights and the plan
+    documents. Used by Advisor Hub, Salesforce, Client Portal and the data lake.
+
+    Status: draft v0.1, Phase 0.
+servers:
+  - url: https://api.novalume.example/advisor-core/planning/v1
+security:
+  - oauth2: [planning.read]
+tags:
+  - name: Discovery
+  - name: Goals
+  - name: Plans
+paths:
+  /discoveries:
+    post:
+      tags: [Discovery]
+      operationId: submitDiscovery
+      summary: Client or advisor submits discovery answers (goals and basic finances).
+      description: Creates or updates the household and captured goals, then publishes discovery.completed.
+      security:
+        - oauth2: [planning.write]
+      parameters:
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Discovery' }
+      responses:
+        '201':
+          description: Discovery recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  discoveryId: { type: string }
+                  householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+                  goalIds:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/GoalId' }
+        '403': { $ref: './advisor-core-common.yaml#/components/responses/Forbidden' }
+  /households/{householdId}/goals:
+    parameters:
+      - $ref: '#/components/parameters/HouseholdId'
+    get:
+      tags: [Goals]
+      operationId: listGoals
+      summary: Goals for a household, with tracking status.
+      responses:
+        '200':
+          description: Goals.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Goal' }
+    post:
+      tags: [Goals]
+      operationId: createGoal
+      security:
+        - oauth2: [planning.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './advisor-core-common.yaml#/components/schemas/Goal' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Goal' }
+  /clients/{clientId}/plans:
+    get:
+      tags: [Plans]
+      operationId: listClientPlans
+      summary: Plans in which the client is a household member.
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+        - name: status
+          in: query
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/PlanStatus' }
+        - $ref: './advisor-core-common.yaml#/components/parameters/Cursor'
+        - $ref: './advisor-core-common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Plans.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSummary' }
+                  page: { $ref: './advisor-core-common.yaml#/components/schemas/Page' }
+  /plans:
+    post:
+      tags: [Plans]
+      operationId: createPlan
+      summary: Register a new plan and send the household to Conquest (through Conquest Egress).
+      security:
+        - oauth2: [planning.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [householdId, engagement]
+              properties:
+                householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+                engagement: { type: string, enum: [ADVISOR_LED, HYBRID, SELF_DIRECTED] }
+                ownerAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+      responses:
+        '201':
+          description: Plan registered; vendor plan creation in progress.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSummary' }
+        '409': { $ref: './advisor-core-common.yaml#/components/responses/Conflict' }
+  /plans/{planId}:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Plans]
+      operationId: getPlan
+      responses:
+        '200':
+          description: Plan register entry.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSummary' }
+        '404': { $ref: './advisor-core-common.yaml#/components/responses/NotFound' }
+  /plans/{planId}/ownership:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    put:
+      tags: [Plans]
+      operationId: reassignPlanOwnership
+      summary: Reassign a plan after a book transfer. Normally triggered by advisor.assignment.changed.
+      security:
+        - oauth2: [planning.admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newOwnerAdvisorId, reason]
+              properties:
+                newOwnerAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                reason: { type: string, enum: [BOOK_TRANSFER, ADVISOR_LEFT, CLIENT_REQUEST, CORRECTION] }
+      responses:
+        '200':
+          description: Reassigned in the register and in Conquest.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSummary' }
+  /plans/{planId}/snapshots:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Plans]
+      operationId: listSnapshots
+      summary: Confirmed plan versions (evidence of advice).
+      responses:
+        '200':
+          description: Snapshots, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshots:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSnapshot' }
+  /plans/{planId}/insights:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Plans]
+      operationId: listInsights
+      parameters:
+        - name: severity
+          in: query
+          schema: { type: string, enum: [INFO, WARNING, CRITICAL] }
+      responses:
+        '200':
+          description: Open insights.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  insights:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Insight' }
+  /plans/{planId}/documents:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Plans]
+      operationId: listPlanDocuments
+      responses:
+        '200':
+          description: Plan documents held in the Novalume Financial document store.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Document' }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes:
+            planning.read: Read plans, goals and documents within the access policy.
+            planning.write: Create discoveries, goals and plans.
+            planning.admin: Reassign ownership and archive plans.
+  parameters:
+    PlanId:
+      name: planId
+      in: path
+      required: true
+      schema: { $ref: './advisor-core-common.yaml#/components/schemas/PlanId' }
+    HouseholdId:
+      name: householdId
+      in: path
+      required: true
+      schema: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+  schemas:
+    Discovery:
+      type: object
+      required: [clientId, channel, goals]
+      properties:
+        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+        channel: { type: string, enum: [CLIENT_PORTAL, ADVISOR_ASSISTED, DIGITAL_ADVICE] }
+        householdMembers:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdMember' }
+        goals:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Goal' }
+        volunteeredAssets:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/ExternalAsset' }
+        consentIds:
+          type: array
+          items: { type: string }
+        requestAdvisorContact: { type: boolean }

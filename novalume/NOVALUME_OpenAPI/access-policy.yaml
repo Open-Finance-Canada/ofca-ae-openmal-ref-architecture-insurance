@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Entitlement and Policy (PDP) and Advisor Directory
+  version: 0.1.0
+  description: |
+    The policy decision point (PDP) answers one question for every protected action: may
+    this person (or AI assistant acting for them) do this action on this resource? It uses
+    attribute-based access control (ABAC): decisions use attributes such as advisor type,
+    dealer affiliation, licences, book assignment, delegation and consent, rather than a
+    fixed list of roles. Every decision is logged with a decisionId.
+
+    The advisor directory exposes the advisor master data and book assignments that the
+    policy uses, and that provisioning uses to create and remove accounts in target apps.
+
+    Status: draft v0.1, Phase 0.
+servers:
+  - url: https://api.novalume.example/advisor-core/access/v1
+security:
+  - oauth2: [policy.decide]
+paths:
+  /decisions:
+    post:
+      operationId: decide
+      summary: Single access decision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+            examples:
+              assistantViewsPlan:
+                value:
+                  subject: { advisorId: adv_77231904, actingForAdvisorId: adv_10293847, channel: ADVISOR_HUB }
+                  action: plan.read
+                  resource: { type: PLAN, id: pln_2b7c9d1e4f6a8h0j, clientId: cli_8f3k2m9q1x7v4b6n }
+      responses:
+        '200':
+          description: Decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+  /decisions:batch:
+    post:
+      operationId: decideBatch
+      summary: Up to 100 decisions in one call, for list screens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                requests:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Decisions in request order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  decisions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Decision' }
+  /advisors/{advisorId}:
+    get:
+      operationId: getAdvisor
+      security:
+        - oauth2: [directory.read]
+      parameters:
+        - $ref: '#/components/parameters/AdvisorId'
+      responses:
+        '200':
+          description: Advisor.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Advisor' }
+        '404': { $ref: './advisor-core-common.yaml#/components/responses/NotFound' }
+  /advisors/{advisorId}/book:
+    get:
+      operationId: listBook
+      summary: Clients assigned to the advisor (their book of business).
+      security:
+        - oauth2: [directory.read]
+      parameters:
+        - $ref: '#/components/parameters/AdvisorId'
+        - $ref: './advisor-core-common.yaml#/components/parameters/Cursor'
+        - $ref: './advisor-core-common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Assignments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assignments:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/BookAssignment' }
+                  page: { $ref: './advisor-core-common.yaml#/components/schemas/Page' }
+  /advisors/{advisorId}/entitlements:
+    get:
+      operationId: getEffectiveEntitlements
+      summary: Coarse entitlements for building menus (not a substitute for per-request decisions).
+      security:
+        - oauth2: [directory.read]
+      parameters:
+        - $ref: '#/components/parameters/AdvisorId'
+      responses:
+        '200':
+          description: Effective entitlements.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apps:
+                    type: array
+                    items: { type: string, enum: [ADVISOR_HUB, SALESFORCE, CONQUEST, APPLICATION_PORTAL, SERVICING_PORTAL, AI_ASSISTANT] }
+                  actions:
+                    type: array
+                    items: { type: string }
+                  computedAt: { type: string, format: date-time }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes:
+            policy.decide: Ask for access decisions.
+            directory.read: Read advisor directory and books.
+  parameters:
+    AdvisorId:
+      name: advisorId
+      in: path
+      required: true
+      schema: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+  schemas:
+    DecisionRequest:
+      type: object
+      required: [subject, action, resource]
+      properties:
+        subject:
+          type: object
+          properties:
+            advisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+            clientId:
+              $ref: './advisor-core-common.yaml#/components/schemas/ClientId'
+              description: Set when the client is acting for themselves.
+            actingForAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+            agent:
+              type: object
+              description: Set when an AI assistant makes the call on the person's behalf.
+              properties:
+                agentId: { type: string, examples: [AI Assistant, notes-assistant, conquest-mcp] }
+                toolName: { type: string }
+            channel: { type: string, enum: [ADVISOR_HUB, SALESFORCE, CLIENT_PORTAL, CONQUEST, AI_ASSISTANT, BATCH] }
+        action:
+          type: string
+          examples: [client.read, plan.read, plan.write, plan.confirm, plan.reassign, launch.create, consent.write, holdings.read]
+        resource:
+          type: object
+          required: [type]
+          properties:
+            type: { type: string, enum: [CLIENT, HOUSEHOLD, ACCOUNT, POLICY, PLAN, DOCUMENT, CONSENT] }
+            id: { type: string }
+            clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+            dealer: { type: string, enum: [CAREER, FUND_DEALER, SECURITIES_DEALER, DIGITAL_ADVICE, INSURANCE] }
+        context:
+          type: object
+          additionalProperties: true
+    Decision:
+      type: object
+      required: [decision, decisionId]
+      properties:
+        decision: { type: string, enum: [PERMIT, DENY] }
+        decisionId: { type: string }
+        reasons:
+          type: array
+          items: { type: string, examples: [NOT_IN_BOOK, LICENCE_NOT_ACTIVE, DEALER_MISMATCH, CONSENT_WITHDRAWN, DELEGATION_SCOPE] }
+        obligations:
+          type: array
+          description: Conditions the caller must apply, such as masking fields or requiring human approval.
+          items:
+            type: object
+            properties:
+              type: { type: string, enum: [MASK_FIELDS, REQUIRE_APPROVAL, LOG_ACCESS_REASON] }
+              fields:
+                type: array
+                items: { type: string }
+        ttlSeconds: { type: integer, description: 'How long the caller may cache this decision.' }

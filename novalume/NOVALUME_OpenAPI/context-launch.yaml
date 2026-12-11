@@ -1,0 +1,127 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Context and Launch
+  version: 0.1.0
+  description: |
+    Creates a launch context so an advisor (or client) can open a target application
+    (Conquest, Application Portal, Servicing Portal) with the right client already selected, through
+    identity-provider-initiated single sign-on (OIDC). The target application receives only
+    an opaque, single-use context reference and resolves it through its own facade.
+
+    Called by the Advisor Hub workspace back end (BFF, "backend for frontend") and by
+    Salesforce. Requires a caller token plus the advisor's subject token.
+
+    Status: draft v0.1, Phase 0.
+servers:
+  - url: https://api.novalume.example/advisor-core/context/v1
+security:
+  - oauth2: [launch.create]
+paths:
+  /launch-contexts:
+    post:
+      operationId: createLaunchContext
+      summary: Create a launch context and get the single sign-on URL.
+      description: |
+        Checks with the access policy (PDP) that the advisor may perform the action on the
+        client and target, then stores the context for 120 seconds and returns a launch URL
+        that starts IdP-initiated sign-on to the target.
+      parameters:
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LaunchRequest' }
+            examples:
+              openPlan:
+                value:
+                  target: CONQUEST
+                  action: OPEN_PLAN
+                  clientId: cli_8f3k2m9q1x7v4b6n
+                  planId: pln_2b7c9d1e4f6a8h0j
+                  returnUrl: https://advisorhub.novalume.example/clients/cli_8f3k2m9q1x7v4b6n
+      responses:
+        '201':
+          description: Context created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LaunchResponse' }
+        '400': { $ref: './advisor-core-common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './advisor-core-common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './advisor-core-common.yaml#/components/responses/Forbidden' }
+  /launch-contexts/{contextRef}:resolve:
+    post:
+      operationId: resolveLaunchContext
+      summary: Internal resolution, used only by vendor facades (for example Conquest Ingress).
+      security:
+        - oauth2: [launch.resolve]
+      parameters:
+        - name: contextRef
+          in: path
+          required: true
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/ContextRef' }
+      responses:
+        '200':
+          description: Resolved once; the reference is then destroyed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LaunchContext' }
+        '410':
+          description: Already used or expired.
+          content:
+            application/problem+json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Problem' }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes:
+            launch.create: Create launch contexts on behalf of the signed-in advisor.
+            launch.resolve: Resolve a launch context (vendor facades only).
+  schemas:
+    LaunchTarget:
+      type: string
+      enum: [CONQUEST, APPLICATION_PORTAL, SERVICING_PORTAL, CONQUEST_CLIENT_PORTAL]
+    LaunchRequest:
+      type: object
+      required: [target, action, clientId]
+      properties:
+        target: { $ref: '#/components/schemas/LaunchTarget' }
+        action: { type: string, enum: [CREATE_PLAN, OPEN_PLAN, REVIEW_PLAN, VIEW_ONLY, START_APPLICATION, UPDATE_CONSENT] }
+        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+        householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+        planId: { $ref: './advisor-core-common.yaml#/components/schemas/PlanId' }
+        prefill:
+          type: object
+          description: Optional data handed to the target, for example an insurance gap for a Application Portal application.
+          properties:
+            coverageType: { type: string }
+            amount: { $ref: './advisor-core-common.yaml#/components/schemas/Money' }
+        returnUrl: { type: string, format: uri }
+    LaunchResponse:
+      type: object
+      required: [contextRef, launchUrl, expiresAt]
+      properties:
+        contextRef: { $ref: './advisor-core-common.yaml#/components/schemas/ContextRef' }
+        launchUrl: { type: string, format: uri, description: 'IdP-initiated sign-on URL carrying only the context reference.' }
+        expiresAt: { type: string, format: date-time }
+        decisionId: { type: string }
+    LaunchContext:
+      type: object
+      required: [contextRef, target, action, advisorId, clientId, createdAt]
+      properties:
+        contextRef: { $ref: './advisor-core-common.yaml#/components/schemas/ContextRef' }
+        target: { $ref: '#/components/schemas/LaunchTarget' }
+        action: { type: string }
+        advisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+        actingForAdvisorId:
+          $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId'
+          description: Set when an assistant launches on behalf of an advisor.
+        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+        householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+        planId: { $ref: './advisor-core-common.yaml#/components/schemas/PlanId' }
+        prefill: { type: object }
+        createdAt: { type: string, format: date-time }

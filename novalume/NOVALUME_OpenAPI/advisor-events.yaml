@@ -1,0 +1,221 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Event Catalogue (Enterprise Event Hub)
+  version: 0.1.0
+  description: |
+    Business events published on the Novalume Financial Enterprise Event Hub (Kafka), described as
+    OpenAPI 3.1 webhooks so the payloads sit beside the REST contracts. Each event uses the
+    CloudEvents envelope from the common model. Payloads carry identifiers and the changed
+    facts only; consumers call the APIs for full records, so the access policy is always applied.
+
+    Topic naming: novalume.advisor.<domain>.<event>.v1, keyed by the subject id for ordering.
+    Delivery is at least once; consumers must be idempotent on the event id.
+
+    Status: draft v0.1, Phase 0.
+paths: {}
+webhooks:
+  advisorJoined:
+    post:
+      summary: advisor.joined (producer Advisor master; consumers Provisioning, PDP)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.advisor.joined.v1 }
+                    data:
+                      type: object
+                      required: [advisorId, advisorType, effectiveDate]
+                      properties:
+                        advisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                        advisorType: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorType' }
+                        dealerAffiliations: { type: array, items: { type: string } }
+                        effectiveDate: { type: string, format: date }
+      responses:
+        '200': { description: Consumed. }
+  advisorAssignmentChanged:
+    post:
+      summary: advisor.assignment.changed (book transfer, move or leave)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.advisor.assignment.changed.v1 }
+                    data:
+                      type: object
+                      required: [clientIds, toAdvisorId, reason, effectiveDate]
+                      properties:
+                        clientIds: { type: array, items: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' } }
+                        fromAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                        toAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                        reason: { type: string, enum: [BOOK_TRANSFER, ADVISOR_LEFT, REALIGNMENT, CLIENT_REQUEST] }
+                        effectiveDate: { type: string, format: date }
+      responses:
+        '200': { description: Consumed. }
+  discoveryCompleted:
+    post:
+      summary: discovery.completed (producer Planning Reference; consumers Salesforce, Journey Events)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.discovery.completed.v1 }
+                    data:
+                      type: object
+                      properties:
+                        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+                        householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+                        goalCount: { type: integer }
+                        requestAdvisorContact: { type: boolean }
+      responses:
+        '200': { description: Consumed. }
+  planLifecycle:
+    post:
+      summary: plan.created / plan.updated / plan.completed / plan.inactive / plan.archived
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type:
+                      enum:
+                        - com.novalume.advisor.plan.created.v1
+                        - com.novalume.advisor.plan.updated.v1
+                        - com.novalume.advisor.plan.completed.v1
+                        - com.novalume.advisor.plan.inactive.v1
+                        - com.novalume.advisor.plan.archived.v1
+                    data:
+                      type: object
+                      required: [planId, householdId, status, version]
+                      properties:
+                        planId: { $ref: './advisor-core-common.yaml#/components/schemas/PlanId' }
+                        householdId: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+                        ownerAdvisorId: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                        status: { $ref: './advisor-core-common.yaml#/components/schemas/PlanStatus' }
+                        version: { type: integer }
+                        planScore: { type: [integer, 'null'] }
+                        documentId: { $ref: './advisor-core-common.yaml#/components/schemas/DocumentId' }
+      responses:
+        '200': { description: Consumed. }
+  planInsightRaised:
+    post:
+      summary: plan.insight.raised (for example off track or insurance gap); Journey Events turns it into a task
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.plan.insight.raised.v1 }
+                    data: { $ref: './advisor-core-common.yaml#/components/schemas/Insight' }
+      responses:
+        '200': { description: Consumed. }
+  holdingsChanged:
+    post:
+      summary: holdings.changed (change data capture from dealer and policy systems)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.holdings.changed.v1 }
+                    data:
+                      type: object
+                      properties:
+                        accountId: { $ref: './advisor-core-common.yaml#/components/schemas/AccountId' }
+                        ownerIds: { type: array, items: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' } }
+                        changeType: { type: string, enum: [VALUE, TRADE, CONTRIBUTION, WITHDRAWAL, OPENED, CLOSED] }
+                        source: { $ref: './advisor-core-common.yaml#/components/schemas/SourceSystem' }
+      responses:
+        '200': { description: Consumed. }
+  consentUpdated:
+    post:
+      summary: consent.updated (producer Servicing Orchestration)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.consent.updated.v1 }
+                    data:
+                      type: object
+                      properties:
+                        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+                        purpose: { type: string }
+                        status: { type: string, enum: [GRANTED, WITHDRAWN, EXPIRED] }
+      responses:
+        '200': { description: Consumed. }
+  applicationStatusChanged:
+    post:
+      summary: application.submitted / application.status.changed (producer Application Portal)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type:
+                      enum: [com.novalume.advisor.application.submitted.v1, com.novalume.advisor.application.status.changed.v1]
+                    data:
+                      type: object
+                      properties:
+                        applicationId: { type: string }
+                        clientId: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+                        planId: { $ref: './advisor-core-common.yaml#/components/schemas/PlanId' }
+                        productType: { type: string }
+                        status: { type: string, enum: [SUBMITTED, IN_UNDERWRITING, APPROVED, DECLINED, ISSUED, WITHDRAWN] }
+      responses:
+        '200': { description: Consumed. }
+  taskCreated:
+    post:
+      summary: task.created / notification.sent (producer Journey Events)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { enum: [com.novalume.advisor.task.created.v1, com.novalume.advisor.notification.sent.v1] }
+                    data: { $ref: './advisor-core-common.yaml#/components/schemas/Task' }
+      responses:
+        '200': { description: Consumed. }
+  aiToolCalled:
+    post:
+      summary: ai.tool.called (audit of every AI assistant data access)
+      requestBody:
+        content:
+          application/cloudevents+json:
+            schema:
+              allOf:
+                - $ref: './advisor-core-common.yaml#/components/schemas/EventEnvelope'
+                - properties:
+                    type: { const: com.novalume.advisor.ai.tool.called.v1 }
+                    data:
+                      type: object
+                      properties:
+                        agentId: { type: string }
+                        onBehalfOf: { $ref: './advisor-core-common.yaml#/components/schemas/AdvisorId' }
+                        toolName: { type: string }
+                        resourceType: { type: string }
+                        resourceId: { type: string }
+                        decisionId: { type: string }
+                        approvedByHuman: { type: boolean }
+      responses:
+        '200': { description: Consumed. }

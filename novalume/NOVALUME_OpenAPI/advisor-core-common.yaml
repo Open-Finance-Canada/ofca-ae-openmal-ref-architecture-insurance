@@ -1,0 +1,569 @@
+openapi: 3.1.0
+info:
+  title: Novalume Financial Advisor Core - Common Data Model
+  version: 0.1.0
+  summary: Shared entities used by every Advisor Core API.
+  description: |
+    Shared schemas for the Novalume Financial advisor platform target architecture.
+    Every Advisor Core API refers to these definitions so that a client, household,
+    account, plan or event has the same shape everywhere.
+
+    Status: draft v0.1, Phase 0. Novalume Financial internals are assumptions taken from
+    illustrative assumptions and must be validated with Novalume Financial data owners.
+
+    Conventions
+    - Identifiers are opaque strings with a type prefix (for example `cli_`, `hh_`, `pln_`).
+      They are never government identifiers such as the Social Insurance Number (SIN),
+      and never the internal key of a source system.
+    - Money is an object with a decimal string amount and an ISO 4217 currency code.
+    - Dates use ISO 8601 (`date` or `date-time`, UTC).
+    - Every record read from a source system carries `source` and `asOf`, so the consumer
+      knows which system is the book of record (the official copy) and how fresh the data is.
+    - Errors use RFC 9457 Problem Details.
+paths: {}
+components:
+  schemas:
+    # ---------- identifiers ----------
+    ClientId:
+      type: string
+      pattern: '^cli_[A-Za-z0-9]{16,32}$'
+      description: Novalume Financial client identifier (a person). Opaque; never the SIN.
+      examples: [cli_8f3k2m9q1x7v4b6n]
+    HouseholdId:
+      type: string
+      pattern: '^hh_[A-Za-z0-9]{16,32}$'
+      description: Planning household identifier.
+    AdvisorId:
+      type: string
+      pattern: '^adv_[A-Za-z0-9]{8,32}$'
+      description: Novalume Financial advisor or advisor-staff identifier.
+    AccountId:
+      type: string
+      pattern: '^acc_[A-Za-z0-9]{16,32}$'
+    PolicyId:
+      type: string
+      pattern: '^pol_[A-Za-z0-9]{16,32}$'
+    PlanId:
+      type: string
+      pattern: '^pln_[A-Za-z0-9]{16,32}$'
+      description: Novalume Financial plan register identifier. Different from the vendor's own plan id.
+    GoalId:
+      type: string
+      pattern: '^gol_[A-Za-z0-9]{16,32}$'
+    DocumentId:
+      type: string
+      pattern: '^doc_[A-Za-z0-9]{16,32}$'
+    ContextRef:
+      type: string
+      pattern: '^ctx_[A-Za-z0-9]{32,64}$'
+      description: |
+        Opaque, single-use reference to a launch context. Safe to place in a URL because it
+        carries no client data and can only be resolved through a secured API.
+    CorrelationId:
+      type: string
+      format: uuid
+      description: Carried on every call and event so one journey can be traced across systems.
+
+    # ---------- primitives ----------
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          pattern: '^-?\d+(\.\d{1,4})?$'
+          description: Decimal amount as a string, to avoid floating-point rounding.
+          examples: ['125000.00']
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          default: CAD
+    Province:
+      type: string
+      description: Canadian province or territory code.
+      enum: [AB, BC, MB, NB, NL, NS, NT, NU, ON, PE, QC, SK, YT]
+    Language:
+      type: string
+      enum: [en, fr]
+    SourceSystem:
+      type: string
+      description: Book-of-record system the data came from (assumed names; to validate).
+      enum:
+        - CLIENT_MASTER
+        - ADVISOR_MASTER
+        - DEALER_FUND_DEALER
+        - DEALER_SECURITIES_DEALER
+        - INDIVIDUAL_POLICY_ADMIN
+        - GROUP_RETIREMENT
+        - SALESFORCE_FSC
+        - CONQUEST
+        - CLIENT_VOLUNTEERED
+        - APPLICATION_PORTAL
+    Provenance:
+      type: object
+      required: [source, asOf]
+      properties:
+        source: { $ref: '#/components/schemas/SourceSystem' }
+        asOf:
+          type: string
+          format: date-time
+          description: When the source last confirmed this data.
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        correlationId: { $ref: '#/components/schemas/CorrelationId' }
+        decisionId:
+          type: string
+          description: Present when the error is an access-policy denial, for audit lookup.
+    Page:
+      type: object
+      properties:
+        nextCursor: { type: [string, 'null'] }
+        limit: { type: integer }
+
+    # ---------- people ----------
+    PersonName:
+      type: object
+      required: [given, family]
+      properties:
+        given: { type: string }
+        family: { type: string }
+        preferred: { type: string }
+    Client:
+      type: object
+      description: |
+        A person who holds, or may hold, a Novalume Financial product or plan. Book of record is the
+        client master. Sensitive identifiers (SIN, full banking details) are never part of
+        this model.
+      required: [clientId, name, status, provenance]
+      properties:
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        name: { $ref: '#/components/schemas/PersonName' }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string, enum: [FEMALE, MALE, NON_BINARY, UNDISCLOSED] }
+        maritalStatus:
+          type: string
+          enum: [SINGLE, MARRIED, COMMON_LAW, SEPARATED, DIVORCED, WIDOWED]
+        provinceOfResidence: { $ref: '#/components/schemas/Province' }
+        preferredLanguage: { $ref: '#/components/schemas/Language' }
+        employmentStatus:
+          type: string
+          enum: [EMPLOYED, SELF_EMPLOYED, BUSINESS_OWNER, RETIRED, NOT_EMPLOYED, STUDENT]
+        smoker:
+          type: [boolean, 'null']
+          description: Needed for insurance needs analysis; restricted attribute.
+        contact:
+          type: object
+          properties:
+            email: { type: string, format: email }
+            mobilePhone: { type: string }
+        status: { type: string, enum: [PROSPECT, ACTIVE, INACTIVE, DECEASED] }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    Household:
+      type: object
+      description: |
+        The planning unit: the people planned for together. Does not always exist in source
+        systems; owned by Advisor Core and confirmed by the advisor.
+      required: [householdId, members, provenance]
+      properties:
+        householdId: { $ref: '#/components/schemas/HouseholdId' }
+        name: { type: string, examples: ['Tremblay household'] }
+        members:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/HouseholdMember' }
+        confirmedBy: { $ref: '#/components/schemas/AdvisorId' }
+        confirmedAt: { type: string, format: date-time }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    HouseholdMember:
+      type: object
+      required: [clientId, role]
+      properties:
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        role: { type: string, enum: [PRIMARY, SPOUSE, DEPENDANT, OTHER] }
+        financiallyDependent: { type: boolean }
+
+    # ---------- advisors ----------
+    AdvisorType:
+      type: string
+      description: |
+        CAREER_CAREER: career advisor in Career Distribution (the career sales force).
+        FUND_DEALER_REP: mutual fund representative of Fund Distribution (the
+        mutual fund dealer). SECURITIES_DEALER_REP: investment advisor at Novalume Financial's securities dealer.
+        DIGITAL_ADVICE: digital advice team. ASSISTANT: licensed or unlicensed advisor assistant.
+        FIELD_LEADER: branch or regional leader. All to validate with Novalume Financial.
+      enum: [CAREER_CAREER, FUND_DEALER_REP, SECURITIES_DEALER_REP, DIGITAL_ADVICE, ASSISTANT, FIELD_LEADER, FSC, RETIREMENT_CONSULTANT]
+    Licence:
+      type: object
+      required: [type, jurisdiction, status]
+      properties:
+        type:
+          type: string
+          enum: [LIFE_AND_ACCIDENT_SICKNESS, MUTUAL_FUNDS, SECURITIES, EXEMPT_MARKET]
+        jurisdiction: { $ref: '#/components/schemas/Province' }
+        status: { type: string, enum: [ACTIVE, SUSPENDED, LAPSED] }
+        expiresOn: { type: string, format: date }
+    Advisor:
+      type: object
+      required: [advisorId, name, advisorType, status, provenance]
+      properties:
+        advisorId: { $ref: '#/components/schemas/AdvisorId' }
+        name: { $ref: '#/components/schemas/PersonName' }
+        advisorType: { $ref: '#/components/schemas/AdvisorType' }
+        dealerAffiliations:
+          type: array
+          items: { type: string, enum: [CAREER, FUND_DEALER, SECURITIES_DEALER, DIGITAL_ADVICE] }
+        licences:
+          type: array
+          items: { $ref: '#/components/schemas/Licence' }
+        branchId: { type: string }
+        leaderId: { $ref: '#/components/schemas/AdvisorId' }
+        delegates:
+          type: array
+          description: Assistants allowed to act for this advisor, with their scope.
+          items:
+            type: object
+            properties:
+              advisorId: { $ref: '#/components/schemas/AdvisorId' }
+              scope: { type: string, enum: [READ, PREPARE, FULL] }
+        status: { type: string, enum: [ONBOARDING, ACTIVE, ON_LEAVE, TERMINATED] }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    BookAssignment:
+      type: object
+      description: Which advisor serves which client, and in what role. Drives access rules.
+      required: [clientId, advisorId, role, effectiveFrom]
+      properties:
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        advisorId: { $ref: '#/components/schemas/AdvisorId' }
+        role: { type: string, enum: [SERVICING, WRITING, QUEUE] }
+        effectiveFrom: { type: string, format: date }
+        effectiveTo: { type: [string, 'null'], format: date }
+
+    # ---------- financial position ----------
+    RegistrationType:
+      type: string
+      description: Canadian account registration (tax treatment).
+      enum: [NON_REGISTERED, RRSP, SPOUSAL_RRSP, GROUP_RRSP, TFSA, FHSA, RESP, RDSP, RRIF, LIRA, LRSP, LIF, DCPP, DPSP, DBPP, NON_REG_CORPORATE]
+    Account:
+      type: object
+      required: [accountId, registrationType, owners, marketValue, provenance]
+      properties:
+        accountId: { $ref: '#/components/schemas/AccountId' }
+        registrationType: { $ref: '#/components/schemas/RegistrationType' }
+        productFamily:
+          type: string
+          enum: [MUTUAL_FUND, SEGREGATED_FUND, GIC, BROKERAGE, GROUP_PLAN, ANNUITY]
+        displayName: { type: string }
+        owners:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        beneficiaryDesignated: { type: boolean }
+        marketValue: { $ref: '#/components/schemas/Money' }
+        bookValue: { $ref: '#/components/schemas/Money' }
+        contributionRoomUsed: { $ref: '#/components/schemas/Money' }
+        status: { type: string, enum: [OPEN, CLOSED, PENDING] }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    Holding:
+      type: object
+      required: [accountId, instrumentId, marketValue, provenance]
+      properties:
+        accountId: { $ref: '#/components/schemas/AccountId' }
+        instrumentId: { type: string, description: 'Fund code, CUSIP or internal instrument id.' }
+        instrumentName: { type: string }
+        assetClass: { type: string, enum: [CASH, FIXED_INCOME, EQUITY, BALANCED, ALTERNATIVE, OTHER] }
+        units: { type: string }
+        marketValue: { $ref: '#/components/schemas/Money' }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    InsurancePolicy:
+      type: object
+      required: [policyId, productType, status, provenance]
+      properties:
+        policyId: { $ref: '#/components/schemas/PolicyId' }
+        productType:
+          type: string
+          enum: [TERM_LIFE, WHOLE_LIFE, UNIVERSAL_LIFE, CRITICAL_ILLNESS, DISABILITY, LONG_TERM_CARE, HEALTH_DENTAL]
+        ownerId: { $ref: '#/components/schemas/ClientId' }
+        insuredIds:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        faceAmount: { $ref: '#/components/schemas/Money' }
+        monthlyBenefit: { $ref: '#/components/schemas/Money' }
+        premium:
+          type: object
+          properties:
+            amount: { $ref: '#/components/schemas/Money' }
+            frequency: { type: string, enum: [MONTHLY, ANNUAL] }
+        cashSurrenderValue: { $ref: '#/components/schemas/Money' }
+        issueDate: { type: string, format: date }
+        status: { type: string, enum: [IN_FORCE, PENDING, LAPSED, TERMINATED] }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    ExternalAsset:
+      type: object
+      description: |
+        Assets held elsewhere or volunteered by the client (property, accounts at other firms).
+        Lower confidence; book of record is the client's own statement.
+      required: [assetId, category, value, ownerIds]
+      properties:
+        assetId: { type: string }
+        category:
+          type: string
+          enum: [PRINCIPAL_RESIDENCE, RENTAL_PROPERTY, VEHICLE, BUSINESS_INTEREST, HELD_AWAY_ACCOUNT, PENSION_DB, OTHER]
+        registrationType: { $ref: '#/components/schemas/RegistrationType' }
+        institution: { type: string }
+        value: { $ref: '#/components/schemas/Money' }
+        ownerIds:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    Liability:
+      type: object
+      required: [liabilityId, type, balance]
+      properties:
+        liabilityId: { type: string }
+        type: { type: string, enum: [MORTGAGE, LINE_OF_CREDIT, CREDIT_CARD, LOAN, OTHER] }
+        balance: { $ref: '#/components/schemas/Money' }
+        interestRatePct: { type: number }
+        monthlyPayment: { $ref: '#/components/schemas/Money' }
+        ownerIds:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+    CashFlowItem:
+      type: object
+      required: [kind, category, amount, frequency]
+      properties:
+        kind: { type: string, enum: [INCOME, EXPENSE, SAVING] }
+        category:
+          type: string
+          examples: [EMPLOYMENT, SELF_EMPLOYMENT, CPP_QPP, OAS, DB_PENSION, RENTAL, HOUSING, LIVING, CHILDCARE]
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        amount: { $ref: '#/components/schemas/Money' }
+        frequency: { type: string, enum: [MONTHLY, ANNUAL] }
+        startDate: { type: string, format: date }
+        endDate: { type: [string, 'null'], format: date }
+        provenance: { $ref: '#/components/schemas/Provenance' }
+
+    # ---------- planning ----------
+    Goal:
+      type: object
+      required: [goalId, householdId, type, priority, status]
+      properties:
+        goalId: { $ref: '#/components/schemas/GoalId' }
+        householdId: { $ref: '#/components/schemas/HouseholdId' }
+        type:
+          type: string
+          enum: [RETIREMENT, EDUCATION, HOME_PURCHASE, MAJOR_EXPENSE, EMERGENCY_FUND, DEBT_REPAYMENT, PROTECTION, LEGACY, OTHER]
+        description: { type: string }
+        targetAmount: { $ref: '#/components/schemas/Money' }
+        targetDate: { type: string, format: date }
+        priority: { type: string, enum: [NEED, WANT, WISH] }
+        beneficiaryIds:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        status: { type: string, enum: [CAPTURED, PLANNED, ON_TRACK, OFF_TRACK, ACHIEVED, ABANDONED] }
+        capturedIn: { type: string, enum: [CLIENT_PORTAL_DISCOVERY, ADVISOR, CONQUEST] }
+    PlanStatus:
+      type: string
+      description: |
+        DRAFT: being built. CONFIRMED: agreed with the client (snapshot taken).
+        INACTIVE: no activity for 12 months (vendor rule). ARCHIVED: relationship ended.
+      enum: [DRAFT, CONFIRMED, INACTIVE, ARCHIVED]
+    PlanSummary:
+      type: object
+      description: Novalume Financial's plan register entry. The working plan lives in Conquest.
+      required: [planId, householdId, ownerAdvisorId, status, createdAt]
+      properties:
+        planId: { $ref: '#/components/schemas/PlanId' }
+        householdId: { $ref: '#/components/schemas/HouseholdId' }
+        ownerAdvisorId: { $ref: '#/components/schemas/AdvisorId' }
+        engagement: { type: string, enum: [ADVISOR_LED, HYBRID, SELF_DIRECTED] }
+        status: { $ref: '#/components/schemas/PlanStatus' }
+        version: { type: integer, minimum: 1 }
+        planScore: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+        onTrack: { type: [boolean, 'null'] }
+        createdAt: { type: string, format: date-time }
+        confirmedAt: { type: [string, 'null'], format: date-time }
+        lastActivityAt: { type: string, format: date-time }
+        latestDocumentId: { $ref: '#/components/schemas/DocumentId' }
+    PlanSnapshot:
+      type: object
+      description: Point-in-time record taken when a plan is confirmed; the official evidence of advice.
+      required: [planId, version, confirmedAt, goals]
+      properties:
+        planId: { $ref: '#/components/schemas/PlanId' }
+        version: { type: integer }
+        confirmedAt: { type: string, format: date-time }
+        confirmedBy: { $ref: '#/components/schemas/AdvisorId' }
+        clientAcknowledged: { type: boolean }
+        assumptionsSetId: { type: string, description: 'Firm-approved assumptions in force (inflation, returns, fees).' }
+        netWorth: { $ref: '#/components/schemas/Money' }
+        goals:
+          type: array
+          items:
+            type: object
+            properties:
+              goalId: { $ref: '#/components/schemas/GoalId' }
+              projectedFundedPct: { type: number }
+              probabilityOfSuccessPct: { type: [number, 'null'] }
+        insuranceNeeds:
+          type: array
+          items: { $ref: '#/components/schemas/InsuranceNeed' }
+        actionItems:
+          type: array
+          items: { $ref: '#/components/schemas/ActionItem' }
+        documentId: { $ref: '#/components/schemas/DocumentId' }
+    InsuranceNeed:
+      type: object
+      properties:
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        coverageType: { type: string, enum: [LIFE, CRITICAL_ILLNESS, DISABILITY, LONG_TERM_CARE] }
+        recommended: { $ref: '#/components/schemas/Money' }
+        existing: { $ref: '#/components/schemas/Money' }
+        gap: { $ref: '#/components/schemas/Money' }
+    ActionItem:
+      type: object
+      properties:
+        actionId: { type: string }
+        description: { type: string }
+        category: { type: string, enum: [SAVE, INVEST, INSURE, DEBT, ESTATE, TAX, OTHER] }
+        owner: { type: string, enum: [CLIENT, ADVISOR] }
+        dueDate: { type: string, format: date }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, DONE, DECLINED] }
+    Insight:
+      type: object
+      description: A finding raised by the planning engine (for example Conquest SAM Insights).
+      required: [insightId, planId, type, severity, raisedAt]
+      properties:
+        insightId: { type: string }
+        planId: { $ref: '#/components/schemas/PlanId' }
+        type: { type: string, enum: [OFF_TRACK, INSURANCE_GAP, OPPORTUNITY, ACHIEVEMENT, DATA_STALE, REVIEW_DUE] }
+        severity: { type: string, enum: [INFO, WARNING, CRITICAL] }
+        message: { type: string }
+        goalId: { $ref: '#/components/schemas/GoalId' }
+        raisedAt: { type: string, format: date-time }
+
+    # ---------- consent, documents, tasks ----------
+    Consent:
+      type: object
+      description: Client permission for a purpose, kept to meet privacy law (PIPEDA, Quebec Law 25).
+      required: [consentId, clientId, purpose, status, capturedAt, channel, version]
+      properties:
+        consentId: { type: string }
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        purpose:
+          type: string
+          enum: [PLANNING_DATA_SHARING, THIRD_PARTY_PLANNING_VENDOR, HELD_AWAY_DATA, ELECTRONIC_DELIVERY, MARKETING, AI_ASSISTED_PROCESSING]
+        status: { type: string, enum: [GRANTED, WITHDRAWN, EXPIRED] }
+        capturedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        channel: { type: string, enum: [CLIENT_PORTAL, ADVISOR, CONTACT_CENTRE, PAPER] }
+        version: { type: string, description: 'Version of the consent wording accepted.' }
+    Document:
+      type: object
+      required: [documentId, type, ownerClientIds, createdAt, retentionClass]
+      properties:
+        documentId: { $ref: '#/components/schemas/DocumentId' }
+        type: { type: string, enum: [PLAN_REPORT, PLAN_SUMMARY, KYC_FORM, CONSENT_FORM, ILLUSTRATION, STATEMENT, OTHER] }
+        title: { type: string }
+        language: { $ref: '#/components/schemas/Language' }
+        mediaType: { type: string, examples: [application/pdf] }
+        ownerClientIds:
+          type: array
+          items: { $ref: '#/components/schemas/ClientId' }
+        planId: { $ref: '#/components/schemas/PlanId' }
+        createdAt: { type: string, format: date-time }
+        retentionClass: { type: string, description: 'Novalume Financial records-retention class; deletion in a vendor never removes this copy.' }
+        clientVisible: { type: boolean }
+    Task:
+      type: object
+      required: [taskId, assigneeAdvisorId, type, status, createdAt]
+      properties:
+        taskId: { type: string }
+        assigneeAdvisorId: { $ref: '#/components/schemas/AdvisorId' }
+        clientId: { $ref: '#/components/schemas/ClientId' }
+        planId: { $ref: '#/components/schemas/PlanId' }
+        type: { type: string, enum: [REVIEW_PLAN, FOLLOW_UP_INSIGHT, COMPLETE_APPLICATION, UPDATE_KYC, CONSENT_RENEWAL, OTHER] }
+        title: { type: string }
+        dueDate: { type: string, format: date }
+        status: { type: string, enum: [OPEN, DONE, CANCELLED] }
+        sourceEventId: { type: string }
+        externalRef: { type: string, description: 'Salesforce task id once created.' }
+        createdAt: { type: string, format: date-time }
+
+    # ---------- events ----------
+    EventEnvelope:
+      type: object
+      description: |
+        CloudEvents 1.0 envelope used on the Enterprise Event Hub (Kafka). Payloads carry
+        identifiers and changed fields only, never full client records.
+      required: [specversion, id, type, source, time, subject, data]
+      properties:
+        specversion: { type: string, const: '1.0' }
+        id: { type: string, format: uuid }
+        type: { type: string, examples: [com.novalume.advisor.plan.completed.v1] }
+        source: { type: string, examples: [/advisor-core/planning-reference] }
+        time: { type: string, format: date-time }
+        subject: { type: string, description: 'Main entity id, for example pln_... or cli_...' }
+        datacontenttype: { type: string, const: application/json }
+        dataschema: { type: string, format: uri }
+        correlationid: { $ref: '#/components/schemas/CorrelationId' }
+        data: { type: object }
+
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: |
+        Novalume Financial authorization server. Internal callers present a caller token (the calling
+        system) and, for user journeys, a subject token (the signed-in advisor or client),
+        exchanged per RFC 8693.
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes: {}
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing or invalid token.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: The access policy denied the request. The decisionId is returned for audit.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Not found, or not visible to this caller.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Version conflict or invalid state change.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema: { $ref: '#/components/schemas/CorrelationId' }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }

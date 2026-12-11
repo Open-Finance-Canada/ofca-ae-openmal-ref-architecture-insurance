@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Client Snapshot, Holdings and Consent
+  version: 0.1.0
+  description: |
+    Read models that give advisor and client channels a single view of a client: profile,
+    household, accounts and holdings across dealers, insurance policies, and consents.
+    Data is fed by change data capture (CDC: streaming each change from the source system as
+    it happens) from the client master, dealer and policy systems. Advisor Core does not
+    become the book of record for these; each item states its source and freshness.
+
+    Responses are filtered by the access policy: for example, an FUND_DEALER mutual fund
+    representative sees only accounts their dealer registration allows.
+
+    Status: draft v0.1, Phase 0.
+servers:
+  - url: https://api.novalume.example/advisor-core/clients/v1
+security:
+  - oauth2: [client.read]
+paths:
+  /clients/{clientId}/snapshot:
+    get:
+      operationId: getClientSnapshot
+      summary: One-call client view for the advisor workspace.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Snapshot.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientSnapshot' }
+        '403': { $ref: './advisor-core-common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './advisor-core-common.yaml#/components/responses/NotFound' }
+  /clients/{clientId}:
+    get:
+      operationId: getClient
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Client profile.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Client' }
+  /households/{householdId}:
+    get:
+      operationId: getHousehold
+      parameters:
+        - name: householdId
+          in: path
+          required: true
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+      responses:
+        '200':
+          description: Household.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Household' }
+    put:
+      operationId: confirmHousehold
+      summary: Advisor confirms or corrects the planning household.
+      security:
+        - oauth2: [client.write]
+      parameters:
+        - name: householdId
+          in: path
+          required: true
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/HouseholdId' }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './advisor-core-common.yaml#/components/schemas/Household' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Household' }
+        '409': { $ref: './advisor-core-common.yaml#/components/responses/Conflict' }
+  /clients/{clientId}/accounts:
+    get:
+      operationId: listAccounts
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+        - name: registrationType
+          in: query
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/RegistrationType' }
+      responses:
+        '200':
+          description: Accounts the caller may see.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Account' }
+  /accounts/{accountId}/holdings:
+    get:
+      operationId: listHoldings
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { $ref: './advisor-core-common.yaml#/components/schemas/AccountId' }
+      responses:
+        '200':
+          description: Holdings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  holdings:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Holding' }
+  /clients/{clientId}/insurance-policies:
+    get:
+      operationId: listInsurancePolicies
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Policies where the client is owner or insured.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policies:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/InsurancePolicy' }
+  /clients/{clientId}/consents:
+    get:
+      operationId: listConsents
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Current consents.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  consents:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Consent' }
+    post:
+      operationId: recordConsentChange
+      summary: Record a consent grant or withdrawal (Servicing Orchestration fans it out).
+      description: |
+        One call replaces the manual steps of updating Servicing Portal and uploading a form to the
+        Salesforce client file. Publishes consent.updated; a withdrawal of
+        THIRD_PARTY_PLANNING_VENDOR stops data flowing to Conquest.
+      security:
+        - oauth2: [consent.write]
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, status, channel, version]
+              properties:
+                purpose: { type: string }
+                status: { type: string, enum: [GRANTED, WITHDRAWN] }
+                channel: { type: string, enum: [CLIENT_PORTAL, ADVISOR, CONTACT_CENTRE, PAPER] }
+                version: { type: string }
+                evidenceDocumentId: { $ref: './advisor-core-common.yaml#/components/schemas/DocumentId' }
+      responses:
+        '202':
+          description: Accepted; orchestration in progress.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  consent: { $ref: './advisor-core-common.yaml#/components/schemas/Consent' }
+                  orchestrationId: { type: string }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes:
+            client.read: Read client data within the access policy.
+            client.write: Confirm households.
+            consent.write: Record consent changes.
+  parameters:
+    ClientId:
+      name: clientId
+      in: path
+      required: true
+      schema: { $ref: './advisor-core-common.yaml#/components/schemas/ClientId' }
+  schemas:
+    ClientSnapshot:
+      type: object
+      required: [client]
+      properties:
+        client: { $ref: './advisor-core-common.yaml#/components/schemas/Client' }
+        household: { $ref: './advisor-core-common.yaml#/components/schemas/Household' }
+        servicingAdvisors:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/BookAssignment' }
+        totals:
+          type: object
+          properties:
+            investments: { $ref: './advisor-core-common.yaml#/components/schemas/Money' }
+            insuranceFaceAmount: { $ref: './advisor-core-common.yaml#/components/schemas/Money' }
+            groupPlans: { $ref: './advisor-core-common.yaml#/components/schemas/Money' }
+        accounts:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Account' }
+        policies:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/InsurancePolicy' }
+        activePlan: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSummary' }
+        openInsights:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Insight' }
+        consents:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Consent' }
+        maskedFields:
+          type: array
+          description: Fields removed by the access policy for this caller.
+          items: { type: string }

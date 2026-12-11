@@ -1,0 +1,272 @@
+openapi: 3.1.0
+info:
+  title: Advisor Core - Conquest Ingress (facade for the planning vendor)
+  version: 0.1.0
+  description: |
+    The only API the planning vendor (Conquest / One Plan) may call. It exposes
+    reduced data contracts: just the fields planning needs, never internal APIs and never
+    sensitive identifiers. Conquest pulls data when it needs it; Novalume Financial does not push
+    planning data except through Conquest Egress when a plan is created.
+
+    Security: mutual TLS over private connectivity, plus OAuth 2.0 client credentials
+    with private_key_jwt client authentication. Every call also carries the advisor's
+    subject context resolved from the launch context, and every response is filtered by the
+    access policy (PDP) for that advisor and household.
+
+    Status: draft v0.1, Phase 0. Assumed design; Conquest's real API is not public.
+servers:
+  - url: https://partner-api.novalume.example/conquest/v1
+security:
+  - vendorOAuth: [planning.read]
+tags:
+  - name: Context
+  - name: Household data
+  - name: Plan callbacks
+paths:
+  /context/dereference:
+    post:
+      tags: [Context]
+      operationId: dereferenceContext
+      summary: Resolve a single-use launch context reference.
+      description: |
+        Conquest receives an opaque context reference at single sign-on and swaps it here for
+        the household and plan to open. The reference works once and expires in 120 seconds.
+      parameters:
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contextRef]
+              properties:
+                contextRef: { $ref: './advisor-core-common.yaml#/components/schemas/ContextRef' }
+      responses:
+        '200':
+          description: Context resolved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [householdRef, advisorRef, action]
+                properties:
+                  householdRef: { type: string, description: 'Vendor-facing household reference.' }
+                  planRef: { type: [string, 'null'] }
+                  advisorRef: { type: string }
+                  action: { type: string, enum: [CREATE_PLAN, OPEN_PLAN, REVIEW_PLAN, VIEW_ONLY] }
+                  locale: { type: string, enum: [en-CA, fr-CA] }
+        '404': { $ref: './advisor-core-common.yaml#/components/responses/NotFound' }
+        '410':
+          description: Reference already used or expired.
+          content:
+            application/problem+json:
+              schema: { $ref: './advisor-core-common.yaml#/components/schemas/Problem' }
+  /households/{householdRef}:
+    get:
+      tags: [Household data]
+      operationId: getPlanningHousehold
+      summary: Household members with planning-relevant attributes only.
+      parameters:
+        - $ref: '#/components/parameters/HouseholdRef'
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Planning household.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanningHousehold' }
+        '403': { $ref: './advisor-core-common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './advisor-core-common.yaml#/components/responses/NotFound' }
+  /households/{householdRef}/financial-position:
+    get:
+      tags: [Household data]
+      operationId: getFinancialPosition
+      summary: Accounts, holdings, insurance, external assets, liabilities and cash flow in one call.
+      description: Composed from the Holdings and Client Snapshot read models. Each item carries its source and as-of time.
+      parameters:
+        - $ref: '#/components/parameters/HouseholdRef'
+        - name: include
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: string, enum: [accounts, holdings, insurance, externalAssets, liabilities, cashFlow] }
+        - $ref: './advisor-core-common.yaml#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Financial position.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialPosition' }
+        '403': { $ref: './advisor-core-common.yaml#/components/responses/Forbidden' }
+  /households/{householdRef}/goals:
+    get:
+      tags: [Household data]
+      operationId: getCapturedGoals
+      summary: Goals captured before planning (for example in Client Portal discovery).
+      parameters:
+        - $ref: '#/components/parameters/HouseholdRef'
+      responses:
+        '200':
+          description: Captured goals.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals:
+                    type: array
+                    items: { $ref: './advisor-core-common.yaml#/components/schemas/Goal' }
+  /plans/{planRef}/events:
+    post:
+      tags: [Plan callbacks]
+      operationId: postPlanEvent
+      summary: Conquest reports a plan lifecycle change or insight.
+      description: |
+        Conquest calls this when a plan is created, updated, confirmed, goes inactive or
+        raises an insight. Advisor Core updates the plan register and publishes the matching
+        event on the Event Hub. Idempotent on eventId.
+      security:
+        - vendorOAuth: [planning.write]
+      parameters:
+        - $ref: '#/components/parameters/PlanRef'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VendorPlanEvent' }
+      responses:
+        '202': { description: Accepted for processing. }
+        '400': { $ref: './advisor-core-common.yaml#/components/responses/BadRequest' }
+        '409': { $ref: './advisor-core-common.yaml#/components/responses/Conflict' }
+  /plans/{planRef}/documents:
+    post:
+      tags: [Plan callbacks]
+      operationId: uploadPlanDocument
+      summary: Conquest delivers the confirmed plan report (PDF) for Novalume Financial's records.
+      security:
+        - vendorOAuth: [planning.write]
+      parameters:
+        - $ref: '#/components/parameters/PlanRef'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [metadata, file]
+              properties:
+                metadata:
+                  type: object
+                  required: [version, documentType, language]
+                  properties:
+                    version: { type: integer }
+                    documentType: { type: string, enum: [PLAN_REPORT, PLAN_SUMMARY, DIGITAL_STORY] }
+                    language: { type: string, enum: [en, fr] }
+                    sha256: { type: string }
+                file:
+                  type: string
+                  contentMediaType: application/pdf
+      responses:
+        '201':
+          description: Stored in the Novalume Financial document store.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documentId: { $ref: './advisor-core-common.yaml#/components/schemas/DocumentId' }
+components:
+  securitySchemes:
+    vendorOAuth:
+      type: oauth2
+      description: Client credentials with private_key_jwt; mutual TLS required.
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.novalume.example/oauth2/token
+          scopes:
+            planning.read: Read planning data for households in launch context.
+            planning.write: Report plan events and documents.
+  parameters:
+    HouseholdRef:
+      name: householdRef
+      in: path
+      required: true
+      description: Vendor-facing reference; mapped to a HouseholdId inside Advisor Core only.
+      schema: { type: string, pattern: '^vh_[A-Za-z0-9]{16,40}$' }
+    PlanRef:
+      name: planRef
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    PlanningPerson:
+      type: object
+      description: Reduced client contract. No contact details, address or government identifiers.
+      required: [personRef, role, dateOfBirth, provinceOfResidence]
+      properties:
+        personRef: { type: string }
+        role: { type: string, enum: [PRIMARY, SPOUSE, DEPENDANT, OTHER] }
+        givenName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string, enum: [FEMALE, MALE, NON_BINARY, UNDISCLOSED] }
+        provinceOfResidence: { $ref: './advisor-core-common.yaml#/components/schemas/Province' }
+        maritalStatus: { type: string }
+        employmentStatus: { type: string }
+        smoker: { type: [boolean, 'null'] }
+        preferredLanguage: { $ref: './advisor-core-common.yaml#/components/schemas/Language' }
+    PlanningHousehold:
+      type: object
+      required: [householdRef, members]
+      properties:
+        householdRef: { type: string }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/PlanningPerson' }
+        advisorRef: { type: string }
+    FinancialPosition:
+      type: object
+      properties:
+        householdRef: { type: string }
+        accounts:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Account' }
+        holdings:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Holding' }
+        insurance:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/InsurancePolicy' }
+        externalAssets:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/ExternalAsset' }
+        liabilities:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/Liability' }
+        cashFlow:
+          type: array
+          items: { $ref: './advisor-core-common.yaml#/components/schemas/CashFlowItem' }
+        stale:
+          type: array
+          description: Sections whose source data is older than the freshness target.
+          items: { type: string }
+    VendorPlanEvent:
+      type: object
+      required: [eventId, eventType, occurredAt, vendorPlanId]
+      properties:
+        eventId: { type: string }
+        eventType: { type: string, enum: [PLAN_CREATED, PLAN_UPDATED, PLAN_CONFIRMED, PLAN_INACTIVE, PLAN_ARCHIVED, OWNERSHIP_CHANGED, INSIGHT_RAISED] }
+        occurredAt: { type: string, format: date-time }
+        vendorPlanId: { type: string }
+        version: { type: integer }
+        advisorRef: { type: string }
+        planScore: { type: [integer, 'null'] }
+        onTrack: { type: [boolean, 'null'] }
+        snapshot: { $ref: './advisor-core-common.yaml#/components/schemas/PlanSnapshot' }
+        insight: { $ref: './advisor-core-common.yaml#/components/schemas/Insight' }
